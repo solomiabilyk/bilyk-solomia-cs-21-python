@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import date
 from enum import Enum
+import json
 from typing import Iterable
 
 
@@ -62,24 +63,36 @@ class LicenseValidationError(ValueError):
     pass
 
 
+class LicenseValidator:
+    def validate_for_registration(
+        self,
+        license_obj: License,
+        existing: License | None,
+    ) -> None:
+        if not license_obj.license_id.strip():
+            raise LicenseValidationError("license_id is required")
+        if not license_obj.holder.strip():
+            raise LicenseValidationError("holder is required")
+        if existing is not None:
+            raise LicenseValidationError(f"License {license_obj.license_id} already exists")
+
+
 class LicenseService:
     def __init__(
         self,
         repository: LicenseRepository,
         exporter: ReportExporter,
         clock: Clock,
+        validator: LicenseValidator | None = None,
     ) -> None:
         self._repo = repository
         self._exporter = exporter
         self._clock = clock
+        self._validator = validator or LicenseValidator()
 
     def register_license(self, license_obj: License) -> None:
-        if not license_obj.license_id.strip():
-            raise LicenseValidationError("license_id is required")
-        if not license_obj.holder.strip():
-            raise LicenseValidationError("holder is required")
-        if self._repo.get_by_id(license_obj.license_id) is not None:
-            raise LicenseValidationError(f"License {license_obj.license_id} already exists")
+        existing = self._repo.get_by_id(license_obj.license_id)
+        self._validator.validate_for_registration(license_obj, existing)
         self._repo.save(license_obj)
 
     def revoke_license(self, license_id: str) -> License:
@@ -133,6 +146,11 @@ class CsvReportExporter(ReportExporter):
         header = ",".join(rows[0].keys())
         lines = [",".join(row.values()) for row in rows]
         return "\n".join([header, *lines]) + "\n"
+
+
+class JsonReportExporter(ReportExporter):
+    def export(self, rows: list[dict[str, str]]) -> str:
+        return json.dumps(rows, ensure_ascii=False, indent=2)
 
 
 class FixedClock(Clock):
